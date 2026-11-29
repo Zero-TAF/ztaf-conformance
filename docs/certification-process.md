@@ -1,6 +1,6 @@
 # The Certification Process (Outline)
 
-**Version 0.1.0. Outline, not a scheme.** This document states what a certification process for Tough Grades must contain when the programme stands one up (a change request, owner-gated). It certifies nothing today.
+**Version 0.1.1. Outline — superseded for execution by the scheme plan:** [`ztaf-governance/plans/certification-scheme-plan.md`](../../plans/certification-scheme-plan.md) (CR-ZTAF-009, 2026-11-29). This document states what a certification process for Tough Grades must contain when the programme stands one up (a change request, owner-gated). It certifies nothing today.
 
 ## Stages
 
