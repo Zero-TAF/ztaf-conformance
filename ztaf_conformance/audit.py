@@ -9,6 +9,7 @@ from ztaf_evidence.provenance import TrustConfigurationLedger, IssuerTrustStore,
 from ztaf_evidence.attestations import AttestationRegistry
 from ztaf_evidence.anchoring import AnchorReceiptLedger, EvidenceAnchorManifest
 from ztaf_evidence.retention import EvidenceRetentionPackage
+from ztaf_evidence.storage import RetentionAdapterConformance
 from ztaf_mandate.constraints import grade_rank
 
 BUNDLE_VERSION = "0.1.0"
@@ -28,6 +29,7 @@ CHECKS = [
     ("A12", "ZT-NM-EVD-10", "signed AVA attestation artifacts independently re-verify against exact historical evidence"),
     ("A13", "ZT-NM-EVD-11", "registry manifests and external anchor receipts verify independently"),
     ("A14", "ZT-NM-EVD-12", "durable evidence package restores with exact hashes and latest external checkpoint"),
+    ("A15", "ZT-NM-EVD-13", "provider-backed immutable storage, read-back, replicas and independent latest checkpoint verify"),
 ]
 
 
@@ -403,7 +405,31 @@ def _verify_retention_package(bundle: dict, checkpoint_hash: str | None) -> tupl
 }
 
 
-def audit(bundle: dict, *, receipt_verifiers: dict | None = None, retention_checkpoint_hash: str | None = None) -> dict:
+
+def _verify_retention_operations(bundle: dict, storage_receipt_verifiers: dict | None,
+                                 replica_receipt_verifiers: dict | None,
+                                 checkpoint_verifiers: dict | None) -> tuple[list[str], bool]:
+    record = bundle.get("retention_operation_record")
+    if record is None:
+        if any(value is not None for value in (
+            storage_receipt_verifiers, replica_receipt_verifiers, checkpoint_verifiers
+        )):
+            return ["provider verifiers supplied without a retention_operation_record"], False
+        return [], False
+    package = bundle.get("evidence_retention_package")
+    if package is None:
+        return ["retention_operation_record supplied without evidence_retention_package"], False
+    valid, reason = RetentionAdapterConformance.verify_record(
+        record=record, package=package,
+        storage_receipt_verifiers=storage_receipt_verifiers or {},
+        replica_receipt_verifiers=replica_receipt_verifiers or {},
+        checkpoint_verifiers=checkpoint_verifiers or {},
+        minimum_replicas=bundle.get("retention_minimum_replicas", 0),
+    )
+    return ([] if valid else [f"operational retention verification failed: {reason}"], valid)
+
+
+def audit(bundle: dict, *, receipt_verifiers: dict | None = None, retention_checkpoint_hash: str | None = None, storage_receipt_verifiers: dict | None = None, replica_receipt_verifiers: dict | None = None, checkpoint_verifiers: dict | None = None) -> dict:
     if bundle.get("zt_bundle_version") != BUNDLE_VERSION:
         raise ValueError(f"bundle version must be {BUNDLE_VERSION}")
     policy = bundle["policy"]
@@ -471,6 +497,12 @@ def audit(bundle: dict, *, receipt_verifiers: dict | None = None, retention_chec
     for detail in retention_failures:
         failures.append({"audit": "A14", "clause": "ZT-NM-EVD-12", "detail": detail})
 
+    operation_failures, retention_operation_verified = _verify_retention_operations(
+        bundle, storage_receipt_verifiers, replica_receipt_verifiers, checkpoint_verifiers
+    )
+    for detail in operation_failures:
+        failures.append({"audit": "A15", "clause": "ZT-NM-EVD-13", "detail": detail})
+
     register = policy.get("grade_register", {})
     for cid, claimed in claims.items():
         evidenced = register.get(cid)
@@ -506,6 +538,9 @@ def audit(bundle: dict, *, receipt_verifiers: dict | None = None, retention_chec
                                  "attestation_artifacts_checked": attestation_references_checked,
                                  "attestation_registry_export_verified": (bundle.get("attestation_registry_export") is not None
                                                                           and not any(f["audit"] == "A12" for f in failures))},
+        "operational_retention": {"operation_record_verified": retention_operation_verified,
+                                  "replicas_verified": (len(bundle.get("retention_operation_record", {}).get("replicas", [])) if retention_operation_verified else 0),
+                                  "provider_receipt_verification_configured": bool(storage_receipt_verifiers and replica_receipt_verifiers and checkpoint_verifiers)},
         "durable_retention": {"artifacts_checked": retention_artifacts_checked,
                               "package_verified": (bundle.get("evidence_retention_package") is not None
                                                    and not any(f["audit"] == "A14" for f in failures)),
