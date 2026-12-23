@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from ztaf_evidence.store import EvidenceStore
-from ztaf_evidence.assessments import AssessmentRegistry
+from ztaf_evidence.assessments import AssessmentRegistry, validate_ava
 from ztaf_mandate.constraints import grade_rank
 
 BUNDLE_VERSION = "0.1.0"
@@ -66,6 +66,12 @@ def _verify_ava_linkage(evidence_export: dict | None, assessment_export: dict | 
         return failures, len(references)
 
     artifacts = assessment_export.get("assessments", [])
+    try:
+        for artifact in artifacts:
+            validate_ava(artifact)
+    except Exception as exc:
+        failures.append(f"assessment registry contains an invalid AVA artifact: {exc}")
+        return failures, len(references)
     by_id = {item.get("ava_id"): item for item in artifacts if isinstance(item, dict)}
     classes = {item.get("id"): item for item in policy.get("decision_classes", [])
                if isinstance(item, dict)}
@@ -107,7 +113,9 @@ def _verify_ava_linkage(evidence_export: dict | None, assessment_export: dict | 
             }
             expected = {item.get("component_ref") for item in required
                         if isinstance(item, dict) and (item.get("component_ref"), item.get("version")) in artifact_bindings}
-            if expected and isinstance(bound_components, list) and all(isinstance(item, str) for item in bound_components) and set(bound_components) != expected:
+            if not expected:
+                failures.append(f"record {record_index}: AVA {ava_id} does not cover any policy-required component/version")
+            elif not isinstance(bound_components, list) or not all(isinstance(item, str) for item in bound_components) or set(bound_components) != expected:
                 failures.append(f"record {record_index}: AVA {ava_id} component_refs do not match policy-bound components")
 
     return failures, len(references)
