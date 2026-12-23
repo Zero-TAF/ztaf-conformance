@@ -47,4 +47,4 @@ python -m ztaf_conformance.cli fixtures
 python -m ztaf_conformance.cli audit --bundle bundle.json
 ```
 
-Bundle shape: see `tests/test_conformance.py::good_bundle`. Historical trust audits additionally require `trust_configuration_ledger_export` and `attestation_registry_export` whenever decision records carry historical provenance references.
+Bundle shape: see `tests/test_conformance.py::good_bundle`. Decision records carrying any `ava_provenance` references require `attestation_registry_export`; historical-trust-bound references additionally require `trust_configuration_ledger_export` for independent Ed25519 re-verification.
