@@ -126,7 +126,7 @@ def _verify_historical_trust_linkage(evidence_export: dict | None,
             "require_historical_trust_binding", False)
         ava_refs = record.get("vulnerability_assessments", [])
         provenance_refs = record.get("ava_provenance", [])
-        if history_required and ava_refs and not provenance_refs:
+        if history_required and record.get("decision") in {"permit", "approve"} and ava_refs and not provenance_refs:
             failures.append(f"record {index}: required historical provenance references are absent")
         if provenance_refs is None:
             continue
