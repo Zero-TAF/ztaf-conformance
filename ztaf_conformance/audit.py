@@ -5,6 +5,7 @@ from ztaf_evidence.store import EvidenceStore
 from ztaf_evidence.assessments import AssessmentRegistry, validate_ava
 from ztaf_evidence.provenance import TrustConfigurationLedger, IssuerTrustStore, verify_attestation
 from ztaf_evidence.attestations import AttestationRegistry
+from ztaf_evidence.anchoring import AnchorReceiptLedger, EvidenceAnchorManifest
 from ztaf_mandate.constraints import grade_rank
 
 BUNDLE_VERSION = "0.1.0"
@@ -22,6 +23,7 @@ CHECKS = [
     ("A10", "ZT-NM-EVD-8", "decision-record AVA references resolve to immutable registry snapshots"),
     ("A11", "ZT-NM-EVD-9", "decision-record provenance resolves to exact historical issuer-trust snapshots"),
     ("A12", "ZT-NM-EVD-10", "signed AVA attestation artifacts independently re-verify against exact historical evidence"),
+    ("A13", "ZT-NM-EVD-11", "registry manifests and external anchor receipts verify independently"),
 ]
 
 
@@ -322,7 +324,61 @@ def _verify_attestation_artifacts(evidence_export: dict | None,
             failures.append(f"record {record_index}: independently verified AVA hash differs from decision record")
     return failures, len(references)
 
-def audit(bundle: dict) -> dict:
+
+def _verify_external_anchoring(bundle: dict, receipt_verifiers: dict | None) -> tuple[list[str], int]:
+    failures: list[str] = []
+    manifest = bundle.get("evidence_anchor_manifest")
+    receipt_export = bundle.get("anchor_receipt_ledger_export")
+    if manifest is None and receipt_export is None:
+        return failures, 0
+    assessment = bundle.get("assessment_registry_export")
+    attestation = bundle.get("attestation_registry_export")
+    trust = bundle.get("trust_configuration_ledger_export")
+    if manifest is None or assessment is None or attestation is None or trust is None:
+        failures.append("anchoring requires evidence_anchor_manifest and all three registry exports")
+        return failures, 0
+    valid, reason = EvidenceAnchorManifest.verify(
+        manifest, assessment_registry_export=assessment,
+        attestation_registry_export=attestation,
+        trust_configuration_ledger_export=trust)
+    if not valid:
+        failures.append(f"evidence anchor manifest verification failed: {reason}")
+        return failures, 0
+    if receipt_export is None:
+        failures.append("evidence anchor manifest has no anchor_receipt_ledger_export")
+        return failures, 0
+    try:
+        valid, reason = AnchorReceiptLedger.verify_export(receipt_export)
+    except Exception as exc:
+        valid, reason = False, f"receipt ledger verification raised: {exc}"
+    if not valid:
+        failures.append(f"anchor receipt ledger integrity verification failed: {reason}")
+        return failures, 0
+    entries = receipt_export.get("entries", [])
+    if not entries:
+        failures.append("anchor receipt ledger contains no external receipt")
+        return failures, 0
+    verifiers = receipt_verifiers or {}
+    for index, entry in enumerate(entries):
+        if entry.get("manifest_hash") != manifest.get("manifest_hash"):
+            failures.append(f"anchor receipt {index} does not bind the supplied evidence manifest")
+            continue
+        verifier = verifiers.get(entry.get("provider_id"))
+        if not callable(verifier):
+            failures.append(f"anchor receipt {index} has no configured provider-specific verifier")
+            continue
+        evidence = {key: entry[key] for key in
+                    ("manifest_hash", "provider_id", "statement_ref", "receipt", "receipt_hash")}
+        try:
+            verified, detail = verifier(copy.deepcopy(evidence))
+        except Exception as exc:
+            verified, detail = False, f"provider verifier raised: {exc}"
+        if verified is not True:
+            failures.append(f"anchor receipt {index} provider verification failed: {detail or 'unspecified failure'}")
+    return failures, len(entries)
+
+
+def audit(bundle: dict, *, receipt_verifiers: dict | None = None) -> dict:
     if bundle.get("zt_bundle_version") != BUNDLE_VERSION:
         raise ValueError(f"bundle version must be {BUNDLE_VERSION}")
     policy = bundle["policy"]
@@ -380,6 +436,10 @@ def audit(bundle: dict) -> dict:
     for detail in attestation_failures:
         failures.append({"audit": "A12", "clause": "ZT-NM-EVD-10", "detail": detail})
 
+    anchor_failures, anchor_receipts_checked = _verify_external_anchoring(bundle, receipt_verifiers)
+    for detail in anchor_failures:
+        failures.append({"audit": "A13", "clause": "ZT-NM-EVD-11", "detail": detail})
+
     register = policy.get("grade_register", {})
     for cid, claimed in claims.items():
         evidenced = register.get(cid)
@@ -415,6 +475,11 @@ def audit(bundle: dict) -> dict:
                                  "attestation_artifacts_checked": attestation_references_checked,
                                  "attestation_registry_export_verified": (bundle.get("attestation_registry_export") is not None
                                                                           and not any(f["audit"] == "A12" for f in failures))},
+        "external_anchoring": {"receipts_checked": anchor_receipts_checked,
+                               "manifest_verified": (bundle.get("evidence_anchor_manifest") is not None
+                                                     and not any(f["audit"] == "A13" for f in failures)),
+                               "receipt_ledger_verified": (bundle.get("anchor_receipt_ledger_export") is not None
+                                                           and not any(f["audit"] == "A13" for f in failures))},
         "claim": "Claims beyond evidence are conformance failures, not reporting choices (ASM-3).",
     }
 
