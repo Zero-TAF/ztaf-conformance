@@ -422,13 +422,16 @@ def _verify_retention_operations(bundle: dict, storage_receipt_verifiers: dict |
     minimum_replicas = bundle.get("retention_minimum_replicas")
     if not isinstance(minimum_replicas, int) or isinstance(minimum_replicas, bool) or minimum_replicas < 0:
         return ["retention_minimum_replicas must be explicitly declared as a non-negative integer"], False
-    valid, reason = RetentionAdapterConformance.verify_record(
-        record=record, package=package,
-        storage_receipt_verifiers=storage_receipt_verifiers or {},
-        replica_receipt_verifiers=replica_receipt_verifiers or {},
-        checkpoint_verifiers=checkpoint_verifiers or {},
-        minimum_replicas=minimum_replicas,
-    )
+    try:
+        valid, reason = RetentionAdapterConformance.verify_record(
+            record=record, package=package,
+            storage_receipt_verifiers=storage_receipt_verifiers or {},
+            replica_receipt_verifiers=replica_receipt_verifiers or {},
+            checkpoint_verifiers=checkpoint_verifiers or {},
+            minimum_replicas=minimum_replicas,
+        )
+    except Exception as exc:
+        valid, reason = False, f"verification raised: {exc}"
     return ([] if valid else [f"operational retention verification failed: {reason}"], valid)
 
 
