@@ -209,7 +209,7 @@ def _verify_attestation_artifacts(evidence_export: dict | None,
                                   assessment_export: dict | None,
                                   trust_export: dict | None,
                                   attestation_export: dict | None) -> tuple[list[str], int]:
-    """Re-verify retained signed envelopes against exact AVA and historical trust snapshots."""
+    """Resolve every retained envelope; re-verify signatures when historical trust is bound."""
     failures: list[str] = []
     references = []
     records = evidence_export.get("records", []) if evidence_export else []
@@ -218,12 +218,12 @@ def _verify_attestation_artifacts(evidence_export: dict | None,
         if not isinstance(refs, list):
             continue
         for reference in refs:
-            if isinstance(reference, dict) and reference.get("historical_verification_status") == "verified_under_recorded_trust":
+            if isinstance(reference, dict):
                 references.append((record_index, reference))
     if not references:
         return failures, 0
-    if assessment_export is None or trust_export is None or attestation_export is None:
-        failures.append("historical provenance requires assessment_registry_export, trust_configuration_ledger_export and attestation_registry_export")
+    if attestation_export is None:
+        failures.append("decision records contain signed AVA provenance but no attestation_registry_export was supplied")
         return failures, len(references)
     try:
         valid, reason = AttestationRegistry.verify_export(attestation_export)
@@ -232,15 +232,15 @@ def _verify_attestation_artifacts(evidence_export: dict | None,
     if not valid:
         failures.append(f"attestation artifact registry fails integrity verification: {reason}")
         return failures, len(references)
+    if assessment_export is None:
+        failures.append("signed AVA provenance requires assessment_registry_export")
+        return failures, len(references)
     try:
         ava_valid, ava_reason = AssessmentRegistry.verify_export(assessment_export)
-        trust_valid, trust_reason = TrustConfigurationLedger.verify_export(trust_export)
     except Exception as exc:
-        failures.append(f"supporting evidence verification raised: {exc}")
-        return failures, len(references)
-    if not ava_valid or not trust_valid:
-        failures.append("attestation verification requires valid AVA and historical trust exports: "
-                        + (ava_reason if not ava_valid else trust_reason))
+        ava_valid, ava_reason = False, f"assessment registry verification raised: {exc}"
+    if not ava_valid:
+        failures.append(f"assessment registry fails integrity verification for attestation audit: {ava_reason}")
         return failures, len(references)
     try:
         assessment_registry = AssessmentRegistry()
@@ -250,7 +250,9 @@ def _verify_attestation_artifacts(evidence_export: dict | None,
         failures.append(f"assessment registry could not be reconstructed: {exc}")
         return failures, len(references)
     artifacts = attestation_export.get("artifacts", [])
-    trust_entries = trust_export.get("entries", [])
+    trust_entries = []
+    trust_valid = False
+    trust_reason = None
     for record_index, reference in references:
         digest = reference.get("attestation_hash")
         matches = [item for item in artifacts if item.get("attestation_hash") == digest]
@@ -273,6 +275,20 @@ def _verify_attestation_artifacts(evidence_export: dict | None,
         if ava is None or ava.get("artifact_hash") != reference.get("ava_hash"):
             failures.append(f"record {record_index}: exact AVA snapshot for attestation is absent or mismatched")
             continue
+        if reference.get("historical_verification_status") != "verified_under_recorded_trust":
+            continue
+        if trust_export is None:
+            failures.append(f"record {record_index}: historical provenance has no trust_configuration_ledger_export")
+            continue
+        if not trust_valid:
+            try:
+                trust_valid, trust_reason = TrustConfigurationLedger.verify_export(trust_export)
+            except Exception as exc:
+                trust_valid, trust_reason = False, f"trust ledger verification raised: {exc}"
+            if not trust_valid:
+                failures.append(f"trust configuration ledger fails integrity verification for attestation audit: {trust_reason}")
+                continue
+            trust_entries = trust_export.get("entries", [])
         trust_matches = [entry for entry in trust_entries
                          if entry.get("snapshot_hash") == reference.get("trust_configuration_hash")
                          and entry.get("snapshot_id") == reference.get("trust_snapshot_id")
