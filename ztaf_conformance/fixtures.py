@@ -1,18 +1,9 @@
 """The must-fail fixture runner (ASM-5).
 
 A grade's must-fail set is the list of things that MUST fail. Each fixture
-binds to a clause and a mechanism:
-
-- ``mandate-vector``: replay a ztaf-mandate golden vector, expect failure;
-- ``evidence-tamper``: apply a tamper to an evidence export, expect
-  verification failure;
-- ``config``: construct a policy with a forbidden field, expect rejection.
-
-Until a grade's fixture set is certified by `ztaf-conformance` itself, a
-deployment self-passing it must self-assess one grade lower (ASM-5) — the
-audit warns accordingly.
+binds to a clause and a mechanism: mandate vectors, evidence tamper cases,
+forbidden policy configurations, and end-to-end runtime AVA assurance cases.
 """
-
 from __future__ import annotations
 
 import copy
@@ -36,7 +27,6 @@ CONFIG_CASES = {
 
 
 def _load_vector(vector_id: str) -> dict:
-    """Find a mandate golden vector by its vector_id field."""
     if not MANDATE_VECTORS.exists():
         raise FileNotFoundError("ztaf-mandate vectors not found next to this repo")
     for path in sorted(MANDATE_VECTORS.glob("vector-*.json")):
@@ -47,8 +37,6 @@ def _load_vector(vector_id: str) -> dict:
 
 
 def run_mandate_vector_fixtures() -> list[dict]:
-    """Replay every mandate vector that expects failure — they ARE must-fail
-    fixtures for the mandate clauses (SEC-4/5/6/7, CC-14's authority face)."""
     results = []
     if not MANDATE_VECTORS.exists():
         return [{"fixture": "mandate-vectors", "clause": "ZT-SEC-*", "result":
@@ -66,8 +54,6 @@ def run_mandate_vector_fixtures() -> list[dict]:
 
 
 def run_evidence_tamper_fixtures(make_export) -> list[dict]:
-    """Each tamper must be caught by export verification. *make_export* is a
-    zero-arg callable returning a valid store export (records present)."""
     results = []
     from ztaf_evidence.store import EvidenceStore
     for fid, (clause, description, mode) in EVIDENCE_TAMPERS.items():
@@ -108,11 +94,13 @@ def run_config_fixtures() -> list[dict]:
 
 
 def run_all(make_export) -> dict:
-    """Run the whole must-fail set; a single MUST-FAIL VIOLATION fails it."""
+    from .runtime_ava import run_runtime_ava_fixtures
     results = (run_mandate_vector_fixtures()
                + run_evidence_tamper_fixtures(make_export)
-               + run_config_fixtures())
+               + run_config_fixtures()
+               + run_runtime_ava_fixtures())
     violations = [r for r in results if r["result"].startswith("MUST-FAIL")]
-    return {"zt_fixtures_version": "0.1.0", "results": results,
-            "verdict": "fail" if violations else "pass",
-            "counts": {"total": len(results), "violations": len(violations)}}
+    skips = [r for r in results if r["result"].startswith("skip")]
+    return {"zt_fixtures_version": "0.2.0", "results": results,
+            "verdict": "fail" if violations else ("incomplete" if skips else "pass"),
+            "counts": {"total": len(results), "violations": len(violations), "skipped": len(skips)}}
