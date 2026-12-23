@@ -18,7 +18,7 @@ The must-fail fixture runner and **ztaf-audit**: a deployment bundle in, a grade
 - `ztaf_conformance/fixtures.py` — must-fail fixture runner (ASM-5), including mandate, evidence, policy, runtime AVA and historical provenance controls.
 - `ztaf_conformance/runtime_ava.py` — end-to-end AVA fixtures against the reference `DecisionPoint` and `AssessmentRegistry`.
 - `ztaf_conformance/runtime_provenance.py` — signed assessor provenance and historical issuer-trust fixtures against the actual reference runtime, trust store and append-only trust ledger.
-- `tests/` — audit, fixture-runner, grade-honesty, AVA, historical-trust, independent signed-attestation and external anchoring verification tests.
+- `tests/` — audit, fixture-runner, grade-honesty, AVA, historical-trust, independent signed-attestation and external anchoring verification and A14 durable recovery/checkpoint tests.
 
 ## AVA and provenance conformance boundary
 
