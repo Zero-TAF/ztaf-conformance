@@ -326,7 +326,7 @@ class TestHistoricalTrustConformance(unittest.TestCase):
     def test_invalid_signature_fails_even_when_registry_and_decision_hashes_are_consistent(self):
         scenario, bundle, audit_fn = self._scenario_bundle()
         changed = dict(scenario["attestation"])
-        changed["signature"] = "A" * 88
+        changed["signature"] = "A" * 86 + "=="
         registry = AttestationRegistry()
         registry.submit(changed)
         record = dict(scenario["store"].export()["records"][0])
