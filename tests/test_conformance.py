@@ -18,6 +18,7 @@ from ztaf_conformance.audit import audit, render  # noqa: E402
 from ztaf_conformance.fixtures import run_all  # noqa: E402
 from ztaf_evidence.store import EvidenceStore  # noqa: E402
 from ztaf_evidence.assessments import AssessmentRegistry  # noqa: E402
+from ztaf_evidence.attestations import AttestationRegistry, attestation_content_hash  # noqa: E402
 
 
 def good_policy():
@@ -243,6 +244,11 @@ class TestRuntimeAVAConformance(unittest.TestCase):
 
 
 class TestHistoricalTrustConformance(unittest.TestCase):
+    def _attestation_export(self, envelope):
+        registry = AttestationRegistry()
+        registry.submit(envelope)
+        return registry.export()
+
     def _scenario_bundle(self):
         from ztaf_conformance.runtime_provenance import build_revoked_history_scenario
         from ztaf_conformance.audit import audit
@@ -251,6 +257,7 @@ class TestHistoricalTrustConformance(unittest.TestCase):
             evidence_export=scenario["store"].export(),
             assessment_registry_export=scenario["registry"].export(),
             trust_configuration_ledger_export=scenario["ledger"].export(),
+            attestation_registry_export=self._attestation_export(scenario["attestation"]),
         )
         bundle["policy"]["decision_classes"][0]["provenance_assurance"] = {
             "required": True, "require_historical_trust_binding": True,
@@ -293,6 +300,58 @@ class TestHistoricalTrustConformance(unittest.TestCase):
         self.assertEqual(current["keys"][0]["status"], "revoked")
         report = audit_fn(bundle)
         self.assertEqual(report["verdict"], "pass", json.dumps(report["failures"], indent=2))
+
+
+    def test_signed_envelope_is_independently_reverified_under_historical_trust(self):
+        scenario, bundle, audit_fn = self._scenario_bundle()
+        report = audit_fn(bundle)
+        self.assertEqual(report["verdict"], "pass", json.dumps(report["failures"], indent=2))
+        self.assertEqual(report["provenance_assurance"]["attestation_artifacts_checked"], 1)
+        self.assertTrue(report["provenance_assurance"]["attestation_registry_export_verified"])
+        self.assertEqual(scenario["trust"].export()["keys"][0]["status"], "revoked")
+
+    def test_missing_attestation_artifact_registry_fails_evd10(self):
+        _, bundle, audit_fn = self._scenario_bundle()
+        bundle.pop("attestation_registry_export")
+        report = audit_fn(bundle)
+        self.assertTrue(any(item["audit"] == "A12" for item in report["failures"]))
+
+    def test_tampered_attestation_registry_fails_integrity(self):
+        _, bundle, audit_fn = self._scenario_bundle()
+        bundle["attestation_registry_export"]["artifacts"][0]["attestation"]["issuer_id"] = "substituted"
+        report = audit_fn(bundle)
+        self.assertTrue(any(item["audit"] == "A12" and "integrity" in item["detail"]
+                            for item in report["failures"]))
+
+    def test_invalid_signature_fails_even_when_registry_and_decision_hashes_are_consistent(self):
+        scenario, bundle, audit_fn = self._scenario_bundle()
+        changed = dict(scenario["attestation"])
+        changed["signature"] = "A" * 88
+        registry = AttestationRegistry()
+        registry.submit(changed)
+        record = dict(scenario["store"].export()["records"][0])
+        record["ava_provenance"] = [dict(record["ava_provenance"][0],
+                                           attestation_hash=attestation_content_hash(changed))]
+        record.pop("record_hash", None)
+        record.pop("previous_record_hash", None)
+        replacement_store = EvidenceStore()
+        replacement_store.append(record)
+        bundle["evidence_export"] = replacement_store.export()
+        bundle["attestation_registry_export"] = registry.export()
+        report = audit_fn(bundle)
+        self.assertTrue(any(item["audit"] == "A12" and "signature verification failed" in item["detail"]
+                            for item in report["failures"]))
+
+    def test_envelope_substitution_does_not_resolve_by_original_hash(self):
+        _, bundle, audit_fn = self._scenario_bundle()
+        registry = AttestationRegistry()
+        substituted = dict(bundle["attestation_registry_export"]["artifacts"][0]["attestation"])
+        substituted["issuer_id"] = "different-issuer"
+        registry.submit(substituted)
+        bundle["attestation_registry_export"] = registry.export()
+        report = audit_fn(bundle)
+        self.assertTrue(any(item["audit"] == "A12" and "does not resolve" in item["detail"]
+                            for item in report["failures"]))
 
     def test_runtime_historical_trust_fixture_set_passes(self):
         from ztaf_conformance.runtime_provenance import run_runtime_provenance_fixtures
