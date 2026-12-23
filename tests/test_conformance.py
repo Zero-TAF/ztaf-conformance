@@ -241,5 +241,71 @@ class TestRuntimeAVAConformance(unittest.TestCase):
         self.assertEqual(report["verdict"], "pass", json.dumps(report, indent=2))
 
 
+
+class TestHistoricalTrustConformance(unittest.TestCase):
+    def _scenario_bundle(self):
+        from ztaf_conformance.runtime_provenance import build_revoked_history_scenario
+        from ztaf_conformance.audit import audit
+        scenario = build_revoked_history_scenario()
+        bundle = good_bundle(
+            evidence_export=scenario["store"].export(),
+            assessment_registry_export=scenario["registry"].export(),
+            trust_configuration_ledger_export=scenario["ledger"].export(),
+        )
+        bundle["policy"]["decision_classes"][0]["provenance_assurance"] = {
+            "required": True, "require_historical_trust_binding": True,
+            "accepted_issuer_ids": ["issuer-conformance-01"],
+            "required_assessment_scope": "agentic-vulnerability-assessment",
+        }
+        return scenario, bundle, audit
+
+    def test_runtime_history_survives_later_revocation_and_audits(self):
+        scenario, bundle, audit_fn = self._scenario_bundle()
+        report = audit_fn(bundle)
+        self.assertEqual(scenario["first_result"].verdict, "permit")
+        self.assertEqual(scenario["second_result"].verdict, "deny")
+        self.assertEqual(report["verdict"], "pass", json.dumps(report["failures"], indent=2))
+        self.assertEqual(report["provenance_assurance"]["historical_trust_references_checked"], 1)
+        self.assertTrue(report["provenance_assurance"]["trust_ledger_export_verified"])
+
+    def test_missing_trust_ledger_fails_audit(self):
+        _, bundle, audit_fn = self._scenario_bundle()
+        bundle.pop("trust_configuration_ledger_export")
+        report = audit_fn(bundle)
+        self.assertTrue(any(item["audit"] == "A11" for item in report["failures"]))
+
+    def test_tampered_trust_ledger_fails_audit(self):
+        _, bundle, audit_fn = self._scenario_bundle()
+        bundle["trust_configuration_ledger_export"]["entries"][0]["reason"] = "tampered"
+        report = audit_fn(bundle)
+        self.assertTrue(any(item["audit"] == "A11" for item in report["failures"]))
+
+    def test_substituted_historical_snapshot_reference_fails_audit(self):
+        _, bundle, audit_fn = self._scenario_bundle()
+        bundle["evidence_export"]["records"][0]["ava_provenance"][0]["trust_snapshot_id"] = "trust-substituted"
+        report = audit_fn(bundle)
+        self.assertTrue(any("trust_snapshot_id" in item["detail"] for item in report["failures"]
+                            if item["audit"] == "A11"))
+
+    def test_historical_audit_does_not_require_current_key_to_remain_active(self):
+        scenario, bundle, audit_fn = self._scenario_bundle()
+        current = scenario["trust"].export()
+        self.assertEqual(current["keys"][0]["status"], "revoked")
+        report = audit_fn(bundle)
+        self.assertEqual(report["verdict"], "pass", json.dumps(report["failures"], indent=2))
+
+    def test_runtime_historical_trust_fixture_set_passes(self):
+        from ztaf_conformance.runtime_provenance import run_runtime_provenance_fixtures
+        results = run_runtime_provenance_fixtures()
+        self.assertEqual(len(results), 5)
+        self.assertTrue(all(item["result"] == "ok" for item in results), json.dumps(results, indent=2))
+
+    def test_full_fixture_runner_includes_historical_trust_cases(self):
+        report = run_all(make_export)
+        ids = {item["fixture"] for item in report["results"]}
+        self.assertTrue({f"AVA-PT-{n}" for n in range(1, 6)}.issubset(ids))
+        self.assertEqual(report["verdict"], "pass", json.dumps(report, indent=2))
+
+
 if __name__ == "__main__":
     unittest.main()

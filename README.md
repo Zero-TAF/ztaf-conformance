@@ -1,43 +1,50 @@
 # ztaf-conformance
 
-The must-fail fixture runner and **ztaf-audit**: a deployment bundle in, a grade card out. Wave 5 also provides executable conformance fixtures for the reference runtime's AVA assurance boundary.
+The must-fail fixture runner and **ztaf-audit**: a deployment bundle in, a grade card out. Wave 5 provides executable conformance fixtures for the reference runtime's AVA assurance and assessor-provenance boundaries.
 
 | Field | Value |
 |---|---|
 | Authority | Reference — normative conformance clauses (ZT-CC): [ztaf-spec](https://github.com/Zero-TAF/ztaf-spec); grade scheme: ADR-ZTAF-0005 |
 | Tier | T5 (assurance) |
 | Wave | W5 |
-| Version | 0.2.0 |
+| Version | 0.3.0 |
 | Status | Active |
 | Licence | MIT |
 
 ## What this repository owns
 
-- `ztaf_conformance/audit.py` — the audit engine: nine checks over a deployment bundle (policy + claims + fixtures + decision-record evidence export, and (when AVA references are present) assessment registry export), each bound to a ZT-CC clause; grade cards per decision class; cross-plane AVA linkage audit (A10 / ZT-NM-EVD-8); **grade honesty is the spine** — claimed above evidenced is a failure, not a reporting choice (ASM-3).
-- `ztaf_conformance/fixtures.py` — the must-fail set (ASM-5): mandate golden vectors, evidence tamper cases, forbidden policy configurations and runtime AVA assurance fixtures. A single MUST-FAIL VIOLATION fails the set.
-- `ztaf_conformance/runtime_ava.py` — end-to-end AVA fixtures against `ztaf-reference-harness.DecisionPoint` and the `ztaf-evidence.AssessmentRegistry`: positive immutable-reference binding plus fail-closed controls for missing registry, stale currency, component-version mismatch and hash substitution.
-- `ztaf_conformance/audit.py` — A10 verifies that each AVA reference embedded in the decision-record chain resolves to the exact ID/hash/state/currency/component snapshot in a separately exported AVA registry; missing or inconsistent cross-plane evidence fails audit. Historical references are integrity-checked without treating later supersession as retroactive invalidation.
-- `ztaf_conformance/cli.py` — `ztaf-audit audit --bundle b.json` and `ztaf-audit fixtures`.
-- `tests/` — audit, fixture-runner, grade-honesty and runtime AVA conformance tests.
+- `ztaf_conformance/audit.py` — audit engine for deployment bundles, grade honesty and cross-plane evidence linkage.
+- `ztaf_conformance/fixtures.py` — must-fail fixture runner (ASM-5), including mandate, evidence, policy, runtime AVA and historical provenance controls.
+- `ztaf_conformance/runtime_ava.py` — end-to-end AVA fixtures against the reference `DecisionPoint` and `AssessmentRegistry`.
+- `ztaf_conformance/runtime_provenance.py` — signed assessor provenance and historical issuer-trust fixtures against the actual reference runtime, trust store and append-only trust ledger.
+- `tests/` — audit, fixture-runner, grade-honesty, AVA and historical-trust conformance tests.
 
-## AVA conformance boundary
+## AVA and provenance conformance boundary
 
-The fixtures verify that a required AVA gate executes after mandate verification and grade sufficiency but before action evaluation, credential issuance and execution. A successful path must record the exact AVA ID and canonical hash with component references, assessment state and currency. Negative controls must deny before the executor is called.
+The runtime fixtures verify that AVA admission and signed assessor-provenance verification occur before action evaluation, credential issuance and execution. A successful decision record binds the exact AVA ID/hash and a separate provenance reference.
 
-These fixtures do not score vulnerabilities, reinterpret OWASP AIVSS/CVSS results, derive Tough Grades from assessment results, or make AVA a source of authority. The harness consumes source-native assessment evidence; the conformance suite verifies the runtime's handling of that evidence.
+Historical-trust conformance adds a further chain:
+
+`AVA snapshot → signed assessor attestation → issuer trust snapshot → trust-ledger entry → runtime admission → immutable decision record → independent audit`
+
+A11 / ZT-NM-EVD-9 verifies the decision record's embedded historical trust fingerprint, snapshot identifier, ledger-entry hash, observation assertion, issuer/key identity and scope against an independently supplied, integrity-verified trust-ledger export. It verifies the historical snapshot as recorded; it does not require the key to remain active in the current trust store. A later revocation blocks new runtime admission but does not rewrite the earlier decision record.
+
+The audit verifies the trust-ledger linkage and the recorded historical trust configuration. It does **not** re-verify the original Ed25519 signature because the runtime decision record retains an attestation-envelope hash, not the complete signed envelope. The ledger's `observed_at` remains a caller assertion, not a trusted timestamp.
+
+These fixtures do not score vulnerabilities, reinterpret OWASP AIVSS/CVSS results, derive Tough Grades from assessment results, or make AVA/provenance a source of authority or an automatic permit/deny rule. The operator's separately configured policy remains authoritative.
 
 ## What this repository does not own
 
-- Normative clauses — [ztaf-spec](https://github.com/Zero-TAF/ztaf-spec); the runtime being audited — [ztaf-reference-harness](https://github.com/Zero-TAF/ztaf-reference-harness); the AVA registry — [ztaf-evidence](https://github.com/Zero-TAF/ztaf-evidence); behavioural metrics — [ztaf-evaluation](https://github.com/Zero-TAF/ztaf-evaluation).
-- Certification itself: no scheme here certifies anyone; TG-4's third-party attestation is a human process (see `docs/certification-process.md`).
+- Normative clauses — [ztaf-spec](https://github.com/Zero-TAF/ztaf-spec); runtime — [ztaf-reference-harness](https://github.com/Zero-TAF/ztaf-reference-harness); AVA registry and trust ledger — [ztaf-evidence](https://github.com/Zero-TAF/ztaf-evidence); behavioural metrics — [ztaf-evaluation](https://github.com/Zero-TAF/ztaf-evaluation).
+- Certification itself: no scheme here certifies anyone; TG-4 third-party attestation remains a human process (see `docs/certification-process.md`).
 
 ## Running
 
-Run from the Zero-TAF workspace root with the sibling repositories checked out:
+Run from the Zero-TAF workspace root with sibling repositories checked out:
 
 ```bash
 python -m ztaf_conformance.cli fixtures
 python -m ztaf_conformance.cli audit --bundle bundle.json
 ```
 
-Bundle shape: see `tests/test_conformance.py::good_bundle` — it is the Wave 4 harness demo output plus claims and fixture fields. The runtime AVA fixtures require `ztaf-reference-harness`, `ztaf-evidence` and `ztaf-mandate` alongside this repository.
+Bundle shape: see `tests/test_conformance.py::good_bundle`. Historical trust audits additionally require `trust_configuration_ledger_export` whenever decision records carry historical provenance references.
