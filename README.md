@@ -7,13 +7,13 @@ The must-fail fixture runner and **ztaf-audit**: a deployment bundle in, a grade
 | Authority | Reference — normative conformance clauses (ZT-CC): [ztaf-spec](https://github.com/Zero-TAF/ztaf-spec); grade scheme: ADR-ZTAF-0005 |
 | Tier | T5 (assurance) |
 | Wave | W5 |
-| Version | 0.5.0 |
+| Version | 0.6.0 |
 | Status | Active |
 | Licence | MIT |
 
 ## What this repository owns
 
-- `ztaf_conformance/audit.py` — audit engine for deployment bundles, grade honesty and cross-plane evidence linkage, including independent Ed25519 re-verification of retained signed AVA attestations (A12 / ZT-NM-EVD-10) and provider-verified registry anchoring (A13 / ZT-NM-EVD-11).
+- `ztaf_conformance/audit.py` — audit engine for deployment bundles, grade honesty and cross-plane evidence linkage, including independent Ed25519 re-verification of retained signed AVA attestations (A12 / ZT-NM-EVD-10) and provider-verified registry anchoring (A13 / ZT-NM-EVD-11), and durable evidence recovery with external checkpoint comparison (A14 / ZT-NM-EVD-12).
 - `ztaf_conformance/fixtures.py` — must-fail fixture runner (ASM-5), including mandate, evidence, policy, runtime AVA and historical provenance controls.
 - `ztaf_conformance/runtime_ava.py` — end-to-end AVA fixtures against the reference `DecisionPoint` and `AssessmentRegistry`.
 - `ztaf_conformance/runtime_provenance.py` — signed assessor provenance and historical issuer-trust fixtures against the actual reference runtime, trust store and append-only trust ledger.
