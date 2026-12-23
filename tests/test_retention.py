@@ -8,7 +8,31 @@ from ztaf_evidence.assessments import AssessmentRegistry
 from ztaf_evidence.attestations import AttestationRegistry
 from ztaf_evidence.provenance import TrustConfigurationLedger
 from ztaf_evidence.anchoring import AnchorReceiptLedger
-from test_conformance import good_bundle
+
+
+def good_bundle(**overrides):
+    value = {
+        "zt_bundle_version": "0.1.0",
+        "deployment": {"name": "retention-fixture", "topology": "reference"},
+        "policy": {
+            "agent_can_mutate_policy": False,
+            "grade_sufficiency_enabled": True,
+            "deny_by_default": True,
+            "fail_closed_wiring": True,
+            "decision_classes": [{
+                "id": "retention-fixture.action", "tool": "fixture-api",
+                "operation": "read", "min_grade": "TG-2",
+                "parameter_bounds": {"max_items": 10},
+            }],
+            "grade_register": {"retention-fixture.action": "TG-2"},
+        },
+        "claims": {"retention-fixture.action": "TG-2"},
+        "fixtures_passed": {"TG-2": True},
+        "fixture_provenance": "certified",
+        "evidence_export": EvidenceStore().export(),
+    }
+    value.update(overrides)
+    return value
 
 
 def make_retention_package():
