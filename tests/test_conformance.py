@@ -241,9 +241,6 @@ class TestRuntimeAVAConformance(unittest.TestCase):
         self.assertEqual(report["verdict"], "pass", json.dumps(report, indent=2))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TestHistoricalTrustConformance(unittest.TestCase):
     def _scenario_bundle(self):
@@ -308,3 +305,7 @@ class TestHistoricalTrustConformance(unittest.TestCase):
         ids = {item["fixture"] for item in report["results"]}
         self.assertTrue({f"AVA-PT-{n}" for n in range(1, 6)}.issubset(ids))
         self.assertEqual(report["verdict"], "pass", json.dumps(report, indent=2))
+
+
+if __name__ == "__main__":
+    unittest.main()
