@@ -13,9 +13,10 @@ The must-fail fixture runner and **ztaf-audit**: a deployment bundle in, a grade
 
 ## What this repository owns
 
-- `ztaf_conformance/audit.py` — the audit engine: nine checks over a deployment bundle (policy + claims + fixtures + evidence export), each bound to a ZT-CC clause; grade cards per decision class; **grade honesty is the spine** — claimed above evidenced is a failure, not a reporting choice (ASM-3).
+- `ztaf_conformance/audit.py` — the audit engine: nine checks over a deployment bundle (policy + claims + fixtures + decision-record evidence export, and (when AVA references are present) assessment registry export), each bound to a ZT-CC clause; grade cards per decision class; cross-plane AVA linkage audit (A10 / ZT-NM-EVD-8); **grade honesty is the spine** — claimed above evidenced is a failure, not a reporting choice (ASM-3).
 - `ztaf_conformance/fixtures.py` — the must-fail set (ASM-5): mandate golden vectors, evidence tamper cases, forbidden policy configurations and runtime AVA assurance fixtures. A single MUST-FAIL VIOLATION fails the set.
 - `ztaf_conformance/runtime_ava.py` — end-to-end AVA fixtures against `ztaf-reference-harness.DecisionPoint` and the `ztaf-evidence.AssessmentRegistry`: positive immutable-reference binding plus fail-closed controls for missing registry, stale currency, component-version mismatch and hash substitution.
+- `ztaf_conformance/audit.py` — A10 verifies that each AVA reference embedded in the decision-record chain resolves to the exact ID/hash/state/currency/component snapshot in a separately exported AVA registry; missing or inconsistent cross-plane evidence fails audit. Historical references are integrity-checked without treating later supersession as retroactive invalidation.
 - `ztaf_conformance/cli.py` — `ztaf-audit audit --bundle b.json` and `ztaf-audit fixtures`.
 - `tests/` — audit, fixture-runner, grade-honesty and runtime AVA conformance tests.
 

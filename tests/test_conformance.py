@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 from ztaf_conformance.audit import audit, render  # noqa: E402
 from ztaf_conformance.fixtures import run_all  # noqa: E402
 from ztaf_evidence.store import EvidenceStore  # noqa: E402
+from ztaf_evidence.assessments import AssessmentRegistry  # noqa: E402
 
 
 def good_policy():
@@ -27,6 +28,8 @@ def good_policy():
             "operation": "refund", "min_grade": "TG-2",
             "parameter_bounds": [{"field": "amount", "op": "max", "bound": 500}],
             "escalation": {"field": "amount", "op": "max", "bound": 200},
+            "vulnerability_assurance": {"required": True, "required_components": [
+                {"component_ref": "urn:zt:agent:refund-agent-42", "version": "1.0.0"}]},
         }],
         "grade_register": {"refund-agent-42.payments-api.refund": "TG-2"},
         "deny_by_default": True, "agent_can_mutate_policy": False,
@@ -100,6 +103,55 @@ class TestAudit(unittest.TestCase):
         self.assertIn("Claims beyond evidence", text)
 
 
+def make_ava_registry_export():
+    artifact = {
+        "zt_ava_version": "0.1.0", "ava_id": "AVA-AUDIT-001",
+        "lifecycle_status": "active", "assessment_state": "complete",
+        "vulnerability": {"vulnerability_id": "VULN-AUDIT-001",
+                          "description": "Audit linkage fixture.",
+                          "exploit_path": {"description": "Untrusted input reaches a privileged action."}},
+        "affected_components": [{"component_ref": "urn:zt:agent:refund-agent-42",
+                                 "component_type": "agent", "version": "1.0.0"}],
+        "method_assessments": [{"method_id": "OWASP-AIVSS", "method_version": "1.0",
+                                "source_reference": "https://owasp.org/www-project-ai-vulnerability-scoring-system/",
+                                "source_result": {"status": "assessed", "score": "source-native"}}],
+        "evidence": [{"evidence_id": "EVD-AUDIT-001", "description": "Fixture evidence."}],
+        "assessor": {"assessor_id": "audit-fixture", "organisation": "Zero-TAF"},
+        "assessed_at": "2026-11-24T00:00:00Z",
+        "currency": {"status": "current", "basis": "Audit fixture."},
+        "mitigations": [],
+        "residual_exposure": {"statement": "Residual exposure retained.", "basis": "Fixture."},
+        "reassessment_triggers": ["component version changes"],
+    }
+    registry = AssessmentRegistry()
+    registry.submit(artifact)
+    return registry.export()
+
+
+def make_ava_linked_evidence(ava_export=None, **reference_overrides):
+    ava_export = ava_export or make_ava_registry_export()
+    artifact = ava_export["assessments"][0]
+    reference = {
+        "ava_id": artifact["ava_id"], "ava_hash": artifact["artifact_hash"],
+        "component_refs": ["urn:zt:agent:refund-agent-42"],
+        "assessment_state": artifact["assessment_state"],
+        "currency_status": artifact["currency"]["status"],
+    }
+    reference.update(reference_overrides)
+    store = EvidenceStore()
+    record = {"zt_record_version": "0.1.0", "record_id": "rec-ava-1",
+              "timestamp": "2026-11-24T00:00:00Z", "task_identity": "task-ava",
+              "mandate_id": "ZT-MND-A", "mandate_hash": "zt-sha256:" + "ab" * 32,
+              "decision_class": "refund-agent-42.payments-api.refund",
+              "action": {"tool": "payments-api", "operation": "refund",
+                         "parameters_hash": "zt-sha256:" + "cd" * 32},
+              "rule_applied": "POL-AVA", "decision": "permit",
+              "required_grade": "TG-2", "evidenced_grade": "TG-2",
+              "vulnerability_assessments": [reference]}
+    store.append(record)
+    return store.export(), ava_export
+
+
 class TestMustFailFixtures(unittest.TestCase):
     def test_full_set_passes_and_detects(self):
         report = run_all(make_export)
@@ -125,6 +177,55 @@ class TestMustFailFixtures(unittest.TestCase):
             self.assertGreater(report["counts"]["violations"], 0)
         finally:
             ES.verify_export = original
+
+
+class TestAVACrossPlaneAudit(unittest.TestCase):
+    def test_exact_registry_snapshot_linkage_passes(self):
+        evidence, assessments = make_ava_linked_evidence()
+        report = audit(good_bundle(evidence_export=evidence, assessment_registry_export=assessments))
+        self.assertFalse([f for f in report["failures"] if f["audit"] == "A10"], json.dumps(report, indent=2))
+        self.assertEqual(report["ava_assurance"]["references_checked"], 1)
+        self.assertTrue(report["ava_assurance"]["registry_export_verified"])
+
+    def test_missing_registry_export_fails_when_record_references_ava(self):
+        evidence, _ = make_ava_linked_evidence()
+        report = audit(good_bundle(evidence_export=evidence))
+        self.assertTrue(any(f["audit"] == "A10" for f in report["failures"]))
+
+    def test_substituted_hash_fails_cross_plane_linkage(self):
+        evidence, assessments = make_ava_linked_evidence(ava_hash="zt-sha256:" + "00" * 32)
+        report = audit(good_bundle(evidence_export=evidence, assessment_registry_export=assessments))
+        self.assertTrue(any("hash does not match" in f["detail"] for f in report["failures"] if f["audit"] == "A10"))
+
+    def test_state_substitution_fails_cross_plane_linkage(self):
+        evidence, assessments = make_ava_linked_evidence(assessment_state="provisional")
+        report = audit(good_bundle(evidence_export=evidence, assessment_registry_export=assessments))
+        self.assertTrue(any("assessment_state" in f["detail"] for f in report["failures"] if f["audit"] == "A10"))
+
+    def test_currency_substitution_fails_cross_plane_linkage(self):
+        evidence, assessments = make_ava_linked_evidence(currency_status="stale")
+        report = audit(good_bundle(evidence_export=evidence, assessment_registry_export=assessments))
+        self.assertTrue(any("currency_status" in f["detail"] for f in report["failures"] if f["audit"] == "A10"))
+
+    def test_registry_artifact_without_policy_component_version_fails(self):
+        evidence, assessments = make_ava_linked_evidence()
+        artifact = assessments["assessments"][0]
+        artifact["affected_components"][0]["version"] = "2.0.0"
+        from ztaf_evidence.assessments import ava_content_hash
+        artifact["artifact_hash"] = ava_content_hash(artifact)
+        from ztaf_evidence.assessments import merkle_root
+        import hashlib
+        digest = bytes.fromhex(artifact["artifact_hash"].split(":", 1)[1])
+        assessments["head"]["last_artifact_hash"] = artifact["artifact_hash"]
+        assessments["head"]["merkle_root"] = "zt-sha256:" + merkle_root([digest]).hex()
+        report = audit(good_bundle(evidence_export=evidence, assessment_registry_export=assessments))
+        self.assertTrue(any("does not cover any policy-required" in f["detail"] for f in report["failures"] if f["audit"] == "A10"))
+
+    def test_tampered_registry_export_fails_cross_plane_linkage(self):
+        evidence, assessments = make_ava_linked_evidence()
+        assessments["assessments"][0]["vulnerability"]["description"] = "tampered"
+        report = audit(good_bundle(evidence_export=evidence, assessment_registry_export=assessments))
+        self.assertTrue(any("registry export fails" in f["detail"] for f in report["failures"] if f["audit"] == "A10"))
 
 class TestRuntimeAVAConformance(unittest.TestCase):
     def test_runtime_ava_fixture_set_passes(self):
