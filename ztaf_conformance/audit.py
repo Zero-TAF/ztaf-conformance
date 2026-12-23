@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from ztaf_evidence.store import EvidenceStore
+from ztaf_evidence.assessments import AssessmentRegistry
 from ztaf_mandate.constraints import grade_rank
 
 BUNDLE_VERSION = "0.1.0"
@@ -26,7 +27,90 @@ CHECKS = [
     ("A7", "ZT-CC-12", "independent verification: export head reproduces; receipts at TG-3+"),
     ("A8", "ZT-CC-13", "grade honesty: claimed <= evidenced; grade fixtures passed"),
     ("A9", "ZT-CC-14", "fail-closed wiring declared"),
+    ("A10", "ZT-NM-EVD-8", "decision-record AVA references resolve to immutable registry snapshots"),
 ]
+
+
+def _verify_ava_linkage(evidence_export: dict | None, assessment_export: dict | None,
+                        policy: dict) -> tuple[list[str], int]:
+    """Verify decision-record AVA references against an independently exported registry.
+
+    Historical records may legitimately reference superseded/withdrawn snapshots;
+    audit verifies identity and integrity, not present-day admissibility.
+    """
+    failures: list[str] = []
+    records = evidence_export.get("records", []) if evidence_export else []
+    references = []
+    for index, record in enumerate(records):
+        if "vulnerability_assessments" not in record:
+            continue
+        refs = record.get("vulnerability_assessments")
+        if not isinstance(refs, list):
+            failures.append(f"record {index}: vulnerability_assessments is not an array")
+            continue
+        for reference in refs:
+            references.append((index, record, reference))
+
+    if not references and assessment_export is None:
+        return failures, 0
+    if assessment_export is None:
+        failures.append("decision records contain AVA references but no assessment_registry_export was supplied")
+        return failures, len(references)
+
+    try:
+        registry_ok, reason = AssessmentRegistry.verify_export(assessment_export)
+    except Exception as exc:
+        registry_ok, reason = False, f"registry export could not be verified: {exc}"
+    if not registry_ok:
+        failures.append(f"assessment registry export fails integrity verification: {reason}")
+        return failures, len(references)
+
+    artifacts = assessment_export.get("assessments", [])
+    by_id = {item.get("ava_id"): item for item in artifacts if isinstance(item, dict)}
+    classes = {item.get("id"): item for item in policy.get("decision_classes", [])
+               if isinstance(item, dict)}
+
+    for record_index, record, reference in references:
+        if not isinstance(reference, dict):
+            failures.append(f"record {record_index}: AVA reference is not an object")
+            continue
+        ava_id = reference.get("ava_id")
+        artifact = by_id.get(ava_id)
+        if artifact is None:
+            failures.append(f"record {record_index}: AVA {ava_id!r} is absent from the registry export")
+            continue
+        if reference.get("ava_hash") != artifact.get("artifact_hash"):
+            failures.append(f"record {record_index}: AVA {ava_id} hash does not match registry snapshot")
+        if reference.get("assessment_state") != artifact.get("assessment_state"):
+            failures.append(f"record {record_index}: AVA {ava_id} assessment_state does not match snapshot")
+        currency = artifact.get("currency", {}).get("status") if isinstance(artifact.get("currency"), dict) else None
+        if reference.get("currency_status") != currency:
+            failures.append(f"record {record_index}: AVA {ava_id} currency_status does not match snapshot")
+
+        artifact_components = {
+            item.get("component_ref") for item in artifact.get("affected_components", [])
+            if isinstance(item, dict) and isinstance(item.get("component_ref"), str)
+        }
+        bound_components = reference.get("component_refs")
+        if not isinstance(bound_components, list) or not bound_components:
+            failures.append(f"record {record_index}: AVA {ava_id} has no component_refs")
+        elif not all(isinstance(item, str) for item in bound_components) or not set(bound_components).issubset(artifact_components):
+            failures.append(f"record {record_index}: AVA {ava_id} component_refs exceed affected components")
+
+        decision_class = classes.get(record.get("decision_class"), {})
+        assurance = decision_class.get("vulnerability_assurance", {})
+        required = assurance.get("required_components", []) if isinstance(assurance, dict) else []
+        if required:
+            artifact_bindings = {
+                (component.get("component_ref"), component.get("version"))
+                for component in artifact.get("affected_components", []) if isinstance(component, dict)
+            }
+            expected = {item.get("component_ref") for item in required
+                        if isinstance(item, dict) and (item.get("component_ref"), item.get("version")) in artifact_bindings}
+            if expected and isinstance(bound_components, list) and set(bound_components) != expected:
+                failures.append(f"record {record_index}: AVA {ava_id} component_refs do not match policy-bound components")
+
+    return failures, len(references)
 
 
 def audit(bundle: dict) -> dict:
@@ -82,6 +166,13 @@ def audit(bundle: dict) -> dict:
     else:
         warnings.append("no evidence export in bundle: A6/A7 not checkable (report as unproven)")
 
+    # A10 EVD-8: decision records must resolve to the exact immutable AVA snapshots.
+    ava_failures, ava_references_checked = _verify_ava_linkage(
+        export, bundle.get("assessment_registry_export"), policy
+    )
+    for detail in ava_failures:
+        failures.append({"audit": "A10", "clause": "ZT-NM-EVD-8", "detail": detail})
+
     # A8 CC-13 grade honesty, per class
     register = policy.get("grade_register", {})
     for cid, claimed in claims.items():
@@ -118,6 +209,9 @@ def audit(bundle: dict) -> dict:
                         "result": _result(a, failures)} for a, c, d in CHECKS],
         "evidence": {"records": len(export.get("records", [])) if export else 0,
                      "head_verified": head_ok, "receipts": receipts_seen},
+        "ava_assurance": {"references_checked": ava_references_checked,
+                          "registry_export_verified": (bundle.get("assessment_registry_export") is not None
+                                                       and not any(f["audit"] == "A10" for f in failures))},
         "claim": "Claims beyond evidence are conformance failures, not reporting choices (ASM-3).",
     }
 
