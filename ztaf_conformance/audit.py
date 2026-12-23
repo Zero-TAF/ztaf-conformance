@@ -137,7 +137,13 @@ def _verify_historical_trust_linkage(evidence_export: dict | None,
             failures.append(f"record {index}: ava_provenance is not an array")
             continue
         for reference in provenance_refs:
-            references.append((index, ava_refs, reference))
+            if not isinstance(reference, dict):
+                failures.append(f"record {index}: AVA provenance reference is not an object")
+                continue
+            if reference.get("historical_verification_status") == "verified_under_recorded_trust":
+                references.append((index, ava_refs, reference))
+            elif history_required:
+                failures.append(f"record {index}: required historical trust binding is absent from an AVA provenance reference")
 
     if not references and trust_export is None:
         return failures, 0
