@@ -532,7 +532,12 @@ def audit(bundle: dict, *, receipt_verifiers: dict | None = None, retention_chec
     return {
         "zt_audit_version": "0.1.0", "deployment": bundle.get("deployment", {}),
         "verdict": verdict, "grade_cards": cards, "failures": failures, "warnings": warnings,
-        "checks_run": [{"audit": a, "clause": c, "check": d, "result": _result(a, failures)} for a, c, d in CHECKS],
+        "checks_run": [{"audit": a, "clause": c, "check": d,
+                        "result": ("not_applicable" if a == "A15"
+                                   and bundle.get("retention_operation_record") is None
+                                   and not any((storage_receipt_verifiers, replica_receipt_verifiers, checkpoint_verifiers))
+                                   else _result(a, failures))}
+                       for a, c, d in CHECKS],
         "evidence": {"records": len(export.get("records", [])) if export else 0,
                      "head_verified": head_ok, "receipts": receipts_seen},
         "ava_assurance": {"references_checked": ava_references_checked,
@@ -544,7 +549,10 @@ def audit(bundle: dict, *, receipt_verifiers: dict | None = None, retention_chec
                                  "attestation_artifacts_checked": attestation_references_checked,
                                  "attestation_registry_export_verified": (bundle.get("attestation_registry_export") is not None
                                                                           and not any(f["audit"] == "A12" for f in failures))},
-        "operational_retention": {"operation_record_verified": retention_operation_verified,
+        "operational_retention": {"status": ("verified" if retention_operation_verified else
+                                                   "failed" if any(f["audit"] == "A15" for f in failures)
+                                                   else "not_assessed"),
+                                  "operation_record_verified": retention_operation_verified,
                                   "replicas_verified": (len(bundle.get("retention_operation_record", {}).get("replicas", [])) if retention_operation_verified else 0),
                                   "provider_receipt_verification_configured": bool(storage_receipt_verifiers and replica_receipt_verifiers and checkpoint_verifiers)},
         "durable_retention": {"artifacts_checked": retention_artifacts_checked,
