@@ -21,7 +21,7 @@ from .fixtures import run_all
 
 def cmd_audit(args: argparse.Namespace) -> int:
     bundle = json.loads(Path(args.bundle).read_text())
-    report = audit(bundle)
+    report = audit(bundle, retention_checkpoint_hash=args.retention_checkpoint_hash)
     print(render(report))
     if args.out:
         Path(args.out).write_text(json.dumps(report, indent=2))
@@ -65,6 +65,8 @@ def main(argv=None) -> int:
     a = sub.add_parser("audit")
     a.add_argument("--bundle", required=True)
     a.add_argument("--out", default=None)
+    a.add_argument("--retention-checkpoint-hash", default=None,
+                    help="independently obtained latest retention-package hash for A14")
     a.set_defaults(func=cmd_audit)
     f = sub.add_parser("fixtures")
     f.add_argument("--out", default=None)

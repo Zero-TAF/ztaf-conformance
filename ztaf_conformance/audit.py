@@ -8,6 +8,7 @@ from ztaf_evidence.assessments import AssessmentRegistry, validate_ava
 from ztaf_evidence.provenance import TrustConfigurationLedger, IssuerTrustStore, verify_attestation
 from ztaf_evidence.attestations import AttestationRegistry
 from ztaf_evidence.anchoring import AnchorReceiptLedger, EvidenceAnchorManifest
+from ztaf_evidence.retention import EvidenceRetentionPackage
 from ztaf_mandate.constraints import grade_rank
 
 BUNDLE_VERSION = "0.1.0"
@@ -26,6 +27,7 @@ CHECKS = [
     ("A11", "ZT-NM-EVD-9", "decision-record provenance resolves to exact historical issuer-trust snapshots"),
     ("A12", "ZT-NM-EVD-10", "signed AVA attestation artifacts independently re-verify against exact historical evidence"),
     ("A13", "ZT-NM-EVD-11", "registry manifests and external anchor receipts verify independently"),
+    ("A14", "ZT-NM-EVD-12", "durable evidence package restores with exact hashes and latest external checkpoint"),
 ]
 
 
@@ -380,7 +382,28 @@ def _verify_external_anchoring(bundle: dict, receipt_verifiers: dict | None) -> 
     return failures, len(entries)
 
 
-def audit(bundle: dict, *, receipt_verifiers: dict | None = None) -> dict:
+
+def _verify_retention_package(bundle: dict, checkpoint_hash: str | None) -> tuple[list[str], int]:
+    package = bundle.get("evidence_retention_package")
+    if package is None and checkpoint_hash is None:
+        return [], 0
+    if package is None:
+        return ["retention checkpoint supplied without an evidence_retention_package"], 0
+    if checkpoint_hash is None:
+        return ["retention package supplied without an independently obtained latest checkpoint hash"], 0
+    try:
+        valid, reason = EvidenceRetentionPackage.verify(
+            package, expected_package_hash=checkpoint_hash
+        )
+    except Exception as exc:
+        valid, reason = False, f"retention verification raised: {exc}"
+    if not valid:
+        return [f"evidence retention recovery verification failed: {reason}"], 0
+    return [], len(package.get("artifacts", {}))
+}
+
+
+def audit(bundle: dict, *, receipt_verifiers: dict | None = None, retention_checkpoint_hash: str | None = None) -> dict:
     if bundle.get("zt_bundle_version") != BUNDLE_VERSION:
         raise ValueError(f"bundle version must be {BUNDLE_VERSION}")
     policy = bundle["policy"]
@@ -442,6 +465,12 @@ def audit(bundle: dict, *, receipt_verifiers: dict | None = None) -> dict:
     for detail in anchor_failures:
         failures.append({"audit": "A13", "clause": "ZT-NM-EVD-11", "detail": detail})
 
+    retention_failures, retention_artifacts_checked = _verify_retention_package(
+        bundle, retention_checkpoint_hash
+    )
+    for detail in retention_failures:
+        failures.append({"audit": "A14", "clause": "ZT-NM-EVD-12", "detail": detail})
+
     register = policy.get("grade_register", {})
     for cid, claimed in claims.items():
         evidenced = register.get(cid)
@@ -477,6 +506,10 @@ def audit(bundle: dict, *, receipt_verifiers: dict | None = None) -> dict:
                                  "attestation_artifacts_checked": attestation_references_checked,
                                  "attestation_registry_export_verified": (bundle.get("attestation_registry_export") is not None
                                                                           and not any(f["audit"] == "A12" for f in failures))},
+        "durable_retention": {"artifacts_checked": retention_artifacts_checked,
+                              "package_verified": (bundle.get("evidence_retention_package") is not None
+                                                   and not any(f["audit"] == "A14" for f in failures)),
+                              "independent_checkpoint_supplied": retention_checkpoint_hash is not None},
         "external_anchoring": {"receipts_checked": anchor_receipts_checked,
                                "manifest_verified": (bundle.get("evidence_anchor_manifest") is not None
                                                      and not any(f["audit"] == "A13" for f in failures)),
