@@ -45,7 +45,7 @@ Run from the Zero-TAF workspace root with sibling repositories checked out:
 
 ```bash
 python -m ztaf_conformance.cli fixtures
-python -m ztaf_conformance.cli audit --bundle bundle.json
+python -m ztaf_conformance.cli audit --bundle bundle.json --retention-checkpoint-hash zt-sha256:<latest-package-hash>
 ```
 
-Bundle shape: see `tests/test_conformance.py::good_bundle`. Decision records carrying any `ava_provenance` references require `attestation_registry_export`; historical-trust-bound references additionally require `trust_configuration_ledger_export` for independent Ed25519 re-verification. A13 anchoring audits require the three registry exports, canonical manifest, receipt ledger and a configured provider verifier mapping.
+Bundle shape: see `tests/test_conformance.py::good_bundle`. Decision records carrying any `ava_provenance` references require `attestation_registry_export`; historical-trust-bound references additionally require `trust_configuration_ledger_export` for independent Ed25519 re-verification. A13 anchoring audits require the three registry exports, canonical manifest, receipt ledger and a configured provider verifier mapping. A14 recovery audits additionally require the latest package hash supplied independently with `--retention-checkpoint-hash`.
