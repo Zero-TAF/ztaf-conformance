@@ -176,6 +176,16 @@ def _verify_historical_trust_linkage(evidence_export: dict | None,
                 failures.append(f"record {record_index}: {field} does not match historical ledger entry")
         if reference.get("historical_verification_status") != "verified_under_recorded_trust":
             failures.append(f"record {record_index}: historical verification status is not verified")
+        expected_statuses = {
+            "provenance_status": "verified",
+            "snapshot_binding": "verified",
+            "signature_verification": "verified",
+            "issuer_trust": "trusted",
+            "scope_authorisation": "authorised",
+        }
+        for field, value in expected_statuses.items():
+            if reference.get(field) != value:
+                failures.append(f"record {record_index}: {field} is not {value}")
         snapshot = entry.get("snapshot", {})
         keys = snapshot.get("keys", []) if isinstance(snapshot, dict) else []
         key_matches = [key for key in keys if isinstance(key, dict)
