@@ -202,6 +202,25 @@ class TestAVACrossPlaneAudit(unittest.TestCase):
         report = audit(good_bundle(evidence_export=evidence, assessment_registry_export=assessments))
         self.assertTrue(any("assessment_state" in f["detail"] for f in report["failures"] if f["audit"] == "A10"))
 
+    def test_currency_substitution_fails_cross_plane_linkage(self):
+        evidence, assessments = make_ava_linked_evidence(currency_status="stale")
+        report = audit(good_bundle(evidence_export=evidence, assessment_registry_export=assessments))
+        self.assertTrue(any("currency_status" in f["detail"] for f in report["failures"] if f["audit"] == "A10"))
+
+    def test_registry_artifact_without_policy_component_version_fails(self):
+        evidence, assessments = make_ava_linked_evidence()
+        artifact = assessments["assessments"][0]
+        artifact["affected_components"][0]["version"] = "2.0.0"
+        from ztaf_evidence.assessments import ava_content_hash
+        artifact["artifact_hash"] = ava_content_hash(artifact)
+        from ztaf_evidence.assessments import merkle_root
+        import hashlib
+        digest = bytes.fromhex(artifact["artifact_hash"].split(":", 1)[1])
+        assessments["head"]["last_artifact_hash"] = artifact["artifact_hash"]
+        assessments["head"]["merkle_root"] = "zt-sha256:" + merkle_root([digest]).hex()
+        report = audit(good_bundle(evidence_export=evidence, assessment_registry_export=assessments))
+        self.assertTrue(any("does not cover any policy-required" in f["detail"] for f in report["failures"] if f["audit"] == "A10"))
+
     def test_tampered_registry_export_fails_cross_plane_linkage(self):
         evidence, assessments = make_ava_linked_evidence()
         assessments["assessments"][0]["vulnerability"]["description"] = "tampered"
