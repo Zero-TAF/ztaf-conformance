@@ -79,8 +79,10 @@ def _world():
         "constraints": [
             {"type": "outcome-scope", "value": ["issue customer refunds within policy"]},
             {"type": "resource-scope", "value": ["payments-api"]},
+            {"type": "budget", "value": {"unit": "EUR", "amount": 5000}},
             {"type": "parameter-bound", "value": {"field": "amount", "op": "max", "bound": 500}},
         ],
+        "escalation": {"threshold": "single refund above EUR 200", "channel": "oversight"},
         "validity": {"not_before": "2026-01-01T00:00:00Z", "not_after": "2027-01-01T00:00:00Z"},
         "required_grade": "TG-2",
         "revocation": {"method": "status-list", "endpoint": "file:conformance"},
