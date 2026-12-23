@@ -310,6 +310,25 @@ class TestHistoricalTrustConformance(unittest.TestCase):
         self.assertTrue(report["provenance_assurance"]["attestation_registry_export_verified"])
         self.assertEqual(scenario["trust"].export()["keys"][0]["status"], "revoked")
 
+    def test_optional_historical_binding_does_not_fail_a11(self):
+        scenario, bundle, audit_fn = self._scenario_bundle()
+        record = dict(scenario["store"].export()["records"][0])
+        reference = dict(record["ava_provenance"][0])
+        for field in ("historical_verification_status", "trust_configuration_hash",
+                      "trust_snapshot_id", "trust_ledger_entry_hash", "trust_snapshot_observed_at"):
+            reference.pop(field, None)
+        record["ava_provenance"] = [reference]
+        record.pop("record_hash", None)
+        record.pop("previous_record_hash", None)
+        store = EvidenceStore()
+        store.append(record)
+        bundle["evidence_export"] = store.export()
+        bundle.pop("trust_configuration_ledger_export")
+        bundle["policy"]["decision_classes"][0]["provenance_assurance"]["require_historical_trust_binding"] = False
+        report = audit_fn(bundle)
+        self.assertFalse([item for item in report["failures"] if item["audit"] == "A11"])
+        self.assertFalse([item for item in report["failures"] if item["audit"] == "A12"])
+
     def test_missing_attestation_artifact_registry_fails_evd10(self):
         _, bundle, audit_fn = self._scenario_bundle()
         bundle.pop("attestation_registry_export")
