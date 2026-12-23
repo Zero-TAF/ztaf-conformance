@@ -126,6 +126,19 @@ class TestMustFailFixtures(unittest.TestCase):
         finally:
             ES.verify_export = original
 
+class TestRuntimeAVAConformance(unittest.TestCase):
+    def test_runtime_ava_fixture_set_passes(self):
+        from ztaf_conformance.runtime_ava import run_runtime_ava_fixtures
+        results = run_runtime_ava_fixtures()
+        self.assertEqual(len(results), 5)
+        self.assertTrue(all(item["result"] == "ok" for item in results), json.dumps(results, indent=2))
+
+    def test_full_fixture_runner_includes_runtime_ava_cases(self):
+        report = run_all(make_export)
+        ids = {item["fixture"] for item in report["results"]}
+        self.assertTrue({"AVA-RT-1", "AVA-RT-2", "AVA-RT-3", "AVA-RT-4", "AVA-RT-5"}.issubset(ids))
+        self.assertEqual(report["verdict"], "pass", json.dumps(report, indent=2))
+
 
 if __name__ == "__main__":
     unittest.main()
