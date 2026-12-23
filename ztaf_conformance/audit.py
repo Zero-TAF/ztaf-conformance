@@ -107,7 +107,7 @@ def _verify_ava_linkage(evidence_export: dict | None, assessment_export: dict | 
             }
             expected = {item.get("component_ref") for item in required
                         if isinstance(item, dict) and (item.get("component_ref"), item.get("version")) in artifact_bindings}
-            if expected and isinstance(bound_components, list) and set(bound_components) != expected:
+            if expected and isinstance(bound_components, list) and all(isinstance(item, str) for item in bound_components) and set(bound_components) != expected:
                 failures.append(f"record {record_index}: AVA {ava_id} component_refs do not match policy-bound components")
 
     return failures, len(references)
