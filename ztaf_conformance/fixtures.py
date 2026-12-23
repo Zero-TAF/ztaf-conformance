@@ -87,6 +87,6 @@ def run_all(make_export) -> dict:
                + run_runtime_provenance_fixtures())
     violations = [item for item in results if item["result"].startswith("MUST-FAIL")]
     skips = [item for item in results if item["result"].startswith("skip")]
-    return {"zt_fixtures_version": "0.3.0", "results": results,
+    return {"zt_fixtures_version": "0.4.0", "results": results,
             "verdict": "fail" if violations else ("incomplete" if skips else "pass"),
             "counts": {"total": len(results), "violations": len(violations), "skipped": len(skips)}}

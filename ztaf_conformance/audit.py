@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from ztaf_evidence.store import EvidenceStore
 from ztaf_evidence.assessments import AssessmentRegistry, validate_ava
-from ztaf_evidence.provenance import TrustConfigurationLedger
+from ztaf_evidence.provenance import TrustConfigurationLedger, IssuerTrustStore, verify_attestation
+from ztaf_evidence.attestations import AttestationRegistry
 from ztaf_mandate.constraints import grade_rank
 
 BUNDLE_VERSION = "0.1.0"
@@ -20,6 +21,7 @@ CHECKS = [
     ("A9", "ZT-CC-14", "fail-closed wiring declared"),
     ("A10", "ZT-NM-EVD-8", "decision-record AVA references resolve to immutable registry snapshots"),
     ("A11", "ZT-NM-EVD-9", "decision-record provenance resolves to exact historical issuer-trust snapshots"),
+    ("A12", "ZT-NM-EVD-10", "signed AVA attestation artifacts independently re-verify against exact historical evidence"),
 ]
 
 
@@ -135,7 +137,13 @@ def _verify_historical_trust_linkage(evidence_export: dict | None,
             failures.append(f"record {index}: ava_provenance is not an array")
             continue
         for reference in provenance_refs:
-            references.append((index, ava_refs, reference))
+            if not isinstance(reference, dict):
+                failures.append(f"record {index}: AVA provenance reference is not an object")
+                continue
+            if reference.get("historical_verification_status") == "verified_under_recorded_trust":
+                references.append((index, ava_refs, reference))
+            elif history_required:
+                failures.append(f"record {index}: required historical trust binding is absent from an AVA provenance reference")
 
     if not references and trust_export is None:
         return failures, 0
@@ -202,6 +210,118 @@ def _verify_historical_trust_linkage(evidence_export: dict | None,
     return failures, len(references)
 
 
+
+def _verify_attestation_artifacts(evidence_export: dict | None,
+                                  assessment_export: dict | None,
+                                  trust_export: dict | None,
+                                  attestation_export: dict | None) -> tuple[list[str], int]:
+    """Resolve every retained envelope; re-verify signatures when historical trust is bound."""
+    failures: list[str] = []
+    references = []
+    records = evidence_export.get("records", []) if evidence_export else []
+    for record_index, record in enumerate(records):
+        refs = record.get("ava_provenance", [])
+        if not isinstance(refs, list):
+            continue
+        for reference in refs:
+            if isinstance(reference, dict):
+                references.append((record_index, reference))
+    if not references:
+        return failures, 0
+    if attestation_export is None:
+        failures.append("decision records contain signed AVA provenance but no attestation_registry_export was supplied")
+        return failures, len(references)
+    try:
+        valid, reason = AttestationRegistry.verify_export(attestation_export)
+    except Exception as exc:
+        valid, reason = False, f"attestation registry verification raised: {exc}"
+    if not valid:
+        failures.append(f"attestation artifact registry fails integrity verification: {reason}")
+        return failures, len(references)
+    if assessment_export is None:
+        failures.append("signed AVA provenance requires assessment_registry_export")
+        return failures, len(references)
+    try:
+        ava_valid, ava_reason = AssessmentRegistry.verify_export(assessment_export)
+    except Exception as exc:
+        ava_valid, ava_reason = False, f"assessment registry verification raised: {exc}"
+    if not ava_valid:
+        failures.append(f"assessment registry fails integrity verification for attestation audit: {ava_reason}")
+        return failures, len(references)
+    try:
+        assessment_registry = AssessmentRegistry()
+        for artifact in assessment_export.get("assessments", []):
+            assessment_registry.submit(artifact)
+    except Exception as exc:
+        failures.append(f"assessment registry could not be reconstructed: {exc}")
+        return failures, len(references)
+    artifacts = attestation_export.get("artifacts", [])
+    trust_entries = []
+    trust_valid = False
+    trust_reason = None
+    for record_index, reference in references:
+        digest = reference.get("attestation_hash")
+        matches = [item for item in artifacts if item.get("attestation_hash") == digest]
+        if len(matches) != 1:
+            failures.append(f"record {record_index}: attestation hash does not resolve to exactly one retained envelope")
+            continue
+        envelope = matches[0].get("attestation")
+        if not isinstance(envelope, dict):
+            failures.append(f"record {record_index}: retained attestation envelope is malformed")
+            continue
+        expected_fields = {
+            "ava_id": reference.get("ava_id"), "ava_hash": reference.get("ava_hash"),
+            "issuer_id": reference.get("issuer_id"), "key_id": reference.get("key_id"),
+            "assessment_scope": reference.get("assessment_scope"),
+        }
+        if any(envelope.get(field) != value for field, value in expected_fields.items()):
+            failures.append(f"record {record_index}: retained envelope identity does not match decision provenance reference")
+            continue
+        ava = assessment_registry.get(reference.get("ava_id"))
+        if ava is None or ava.get("artifact_hash") != reference.get("ava_hash"):
+            failures.append(f"record {record_index}: exact AVA snapshot for attestation is absent or mismatched")
+            continue
+        if reference.get("historical_verification_status") != "verified_under_recorded_trust":
+            continue
+        if trust_export is None:
+            failures.append(f"record {record_index}: historical provenance has no trust_configuration_ledger_export")
+            continue
+        if not trust_valid:
+            try:
+                trust_valid, trust_reason = TrustConfigurationLedger.verify_export(trust_export)
+            except Exception as exc:
+                trust_valid, trust_reason = False, f"trust ledger verification raised: {exc}"
+            if not trust_valid:
+                failures.append(f"trust configuration ledger fails integrity verification for attestation audit: {trust_reason}")
+                continue
+            trust_entries = trust_export.get("entries", [])
+        trust_matches = [entry for entry in trust_entries
+                         if entry.get("snapshot_hash") == reference.get("trust_configuration_hash")
+                         and entry.get("snapshot_id") == reference.get("trust_snapshot_id")
+                         and entry.get("entry_hash") == reference.get("trust_ledger_entry_hash")]
+        if len(trust_matches) != 1:
+            failures.append(f"record {record_index}: attestation cannot resolve its exact historical trust snapshot")
+            continue
+        snapshot = trust_matches[0].get("snapshot", {})
+        trust_store = IssuerTrustStore()
+        try:
+            for key in snapshot.get("keys", []):
+                trust_store.register_key(
+                    key_id=key["key_id"], issuer_id=key["issuer_id"],
+                    public_key=key["public_key"], valid_from=key["valid_from"],
+                    valid_until=key["valid_until"], authorised_scopes=key["authorised_scopes"],
+                    status=key["status"],
+                )
+            result = verify_attestation(assessment_registry, trust_store, envelope)
+        except Exception as exc:
+            failures.append(f"record {record_index}: independent Ed25519 provenance verification failed: {exc}")
+            continue
+        if result.get("trust_configuration_hash") != reference.get("trust_configuration_hash"):
+            failures.append(f"record {record_index}: independently verified trust fingerprint differs from decision record")
+        if result.get("ava_hash") != reference.get("ava_hash"):
+            failures.append(f"record {record_index}: independently verified AVA hash differs from decision record")
+    return failures, len(references)
+
 def audit(bundle: dict) -> dict:
     if bundle.get("zt_bundle_version") != BUNDLE_VERSION:
         raise ValueError(f"bundle version must be {BUNDLE_VERSION}")
@@ -252,6 +372,14 @@ def audit(bundle: dict) -> dict:
     for detail in trust_failures:
         failures.append({"audit": "A11", "clause": "ZT-NM-EVD-9", "detail": detail})
 
+    attestation_failures, attestation_references_checked = _verify_attestation_artifacts(
+        export, bundle.get("assessment_registry_export"),
+        bundle.get("trust_configuration_ledger_export"),
+        bundle.get("attestation_registry_export"),
+    )
+    for detail in attestation_failures:
+        failures.append({"audit": "A12", "clause": "ZT-NM-EVD-10", "detail": detail})
+
     register = policy.get("grade_register", {})
     for cid, claimed in claims.items():
         evidenced = register.get(cid)
@@ -283,7 +411,10 @@ def audit(bundle: dict) -> dict:
                                                        and not any(f["audit"] == "A10" for f in failures))},
         "provenance_assurance": {"historical_trust_references_checked": trust_references_checked,
                                  "trust_ledger_export_verified": (bundle.get("trust_configuration_ledger_export") is not None
-                                                                  and not any(f["audit"] == "A11" for f in failures))},
+                                                                  and not any(f["audit"] == "A11" for f in failures)),
+                                 "attestation_artifacts_checked": attestation_references_checked,
+                                 "attestation_registry_export_verified": (bundle.get("attestation_registry_export") is not None
+                                                                          and not any(f["audit"] == "A12" for f in failures))},
         "claim": "Claims beyond evidence are conformance failures, not reporting choices (ASM-3).",
     }
 

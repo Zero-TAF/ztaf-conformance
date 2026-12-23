@@ -7,17 +7,17 @@ The must-fail fixture runner and **ztaf-audit**: a deployment bundle in, a grade
 | Authority | Reference — normative conformance clauses (ZT-CC): [ztaf-spec](https://github.com/Zero-TAF/ztaf-spec); grade scheme: ADR-ZTAF-0005 |
 | Tier | T5 (assurance) |
 | Wave | W5 |
-| Version | 0.3.0 |
+| Version | 0.4.0 |
 | Status | Active |
 | Licence | MIT |
 
 ## What this repository owns
 
-- `ztaf_conformance/audit.py` — audit engine for deployment bundles, grade honesty and cross-plane evidence linkage.
+- `ztaf_conformance/audit.py` — audit engine for deployment bundles, grade honesty and cross-plane evidence linkage, including independent Ed25519 re-verification of retained signed AVA attestations (A12 / ZT-NM-EVD-10).
 - `ztaf_conformance/fixtures.py` — must-fail fixture runner (ASM-5), including mandate, evidence, policy, runtime AVA and historical provenance controls.
 - `ztaf_conformance/runtime_ava.py` — end-to-end AVA fixtures against the reference `DecisionPoint` and `AssessmentRegistry`.
 - `ztaf_conformance/runtime_provenance.py` — signed assessor provenance and historical issuer-trust fixtures against the actual reference runtime, trust store and append-only trust ledger.
-- `tests/` — audit, fixture-runner, grade-honesty, AVA and historical-trust conformance tests.
+- `tests/` — audit, fixture-runner, grade-honesty, AVA, historical-trust and independent signed-attestation verification tests.
 
 ## AVA and provenance conformance boundary
 
@@ -27,9 +27,9 @@ Historical-trust conformance adds a further chain:
 
 `AVA snapshot → signed assessor attestation → issuer trust snapshot → trust-ledger entry → runtime admission → immutable decision record → independent audit`
 
-A11 / ZT-NM-EVD-9 verifies the decision record's embedded historical trust fingerprint, snapshot identifier, ledger-entry hash, observation assertion, issuer/key identity and scope against an independently supplied, integrity-verified trust-ledger export. It verifies the historical snapshot as recorded; it does not require the key to remain active in the current trust store. A later revocation blocks new runtime admission but does not rewrite the earlier decision record.
+A11 / ZT-NM-EVD-9 verifies the decision record's embedded historical trust fingerprint, snapshot identifier, ledger-entry hash, observation assertion, issuer/key identity and scope against an independently supplied, integrity-verified trust-ledger export. A12 / ZT-NM-EVD-10 resolves the complete signed envelope by its exact `attestation_hash` from a separately supplied, integrity-verified attestation registry, then independently verifies its Ed25519 signature against the exact AVA snapshot and historical issuer-trust snapshot. It verifies the historical snapshot as recorded; it does not require the key to remain active in the current trust store. A later revocation blocks new runtime admission but does not rewrite the earlier decision record.
 
-The audit verifies the trust-ledger linkage and the recorded historical trust configuration. It does **not** re-verify the original Ed25519 signature because the runtime decision record retains an attestation-envelope hash, not the complete signed envelope. The ledger's `observed_at` remains a caller assertion, not a trusted timestamp.
+The audit verifies the trust-ledger linkage and reproduces the original Ed25519 signature verification using the separately retained signed envelope. It uses the recorded historical trust snapshot, not the current trust store. The ledger's `observed_at` remains a caller assertion, not a trusted timestamp.
 
 These fixtures do not score vulnerabilities, reinterpret OWASP AIVSS/CVSS results, derive Tough Grades from assessment results, or make AVA/provenance a source of authority or an automatic permit/deny rule. The operator's separately configured policy remains authoritative.
 
@@ -47,4 +47,4 @@ python -m ztaf_conformance.cli fixtures
 python -m ztaf_conformance.cli audit --bundle bundle.json
 ```
 
-Bundle shape: see `tests/test_conformance.py::good_bundle`. Historical trust audits additionally require `trust_configuration_ledger_export` whenever decision records carry historical provenance references.
+Bundle shape: see `tests/test_conformance.py::good_bundle`. Decision records carrying any `ava_provenance` references require `attestation_registry_export`; historical-trust-bound references additionally require `trust_configuration_ledger_export` for independent Ed25519 re-verification.
