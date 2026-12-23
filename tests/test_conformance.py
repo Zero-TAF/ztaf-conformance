@@ -28,6 +28,8 @@ def good_policy():
             "operation": "refund", "min_grade": "TG-2",
             "parameter_bounds": [{"field": "amount", "op": "max", "bound": 500}],
             "escalation": {"field": "amount", "op": "max", "bound": 200},
+            "vulnerability_assurance": {"required": True, "required_components": [
+                {"component_ref": "urn:zt:agent:refund-agent-42", "version": "1.0.0"}]},
         }],
         "grade_register": {"refund-agent-42.payments-api.refund": "TG-2"},
         "deny_by_default": True, "agent_can_mutate_policy": False,
