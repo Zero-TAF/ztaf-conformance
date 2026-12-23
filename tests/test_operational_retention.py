@@ -89,6 +89,15 @@ def make_operation(bundle, package):
 
 
 class TestOperationalRetentionAudit(unittest.TestCase):
+    def test_absent_retention_claim_is_not_reported_as_conformant(self):
+        bundle, _package = make_bundle()
+        bundle.pop("evidence_retention_package")
+        bundle.pop("retention_minimum_replicas")
+        report = audit(bundle)
+        check = next(item for item in report["checks_run"] if item["audit"] == "A15")
+        self.assertEqual(check["result"], "not_applicable")
+        self.assertEqual(report["operational_retention"]["status"], "not_assessed")
+
     def test_a15_passes_with_verified_provider_receipts(self):
         bundle, package = make_bundle()
         bundle["retention_operation_record"] = make_operation(bundle, package)
