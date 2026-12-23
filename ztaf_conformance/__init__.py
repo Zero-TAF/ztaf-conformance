@@ -7,4 +7,4 @@ the certification process outline lives in docs/ of this repository.
 from .audit import audit, render
 from .fixtures import run_all
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
