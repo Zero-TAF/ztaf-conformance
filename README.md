@@ -7,17 +7,17 @@ The must-fail fixture runner and **ztaf-audit**: a deployment bundle in, a grade
 | Authority | Reference — normative conformance clauses (ZT-CC): [ztaf-spec](https://github.com/Zero-TAF/ztaf-spec); grade scheme: ADR-ZTAF-0005 |
 | Tier | T5 (assurance) |
 | Wave | W5 |
-| Version | 0.4.0 |
+| Version | 0.5.0 |
 | Status | Active |
 | Licence | MIT |
 
 ## What this repository owns
 
-- `ztaf_conformance/audit.py` — audit engine for deployment bundles, grade honesty and cross-plane evidence linkage, including independent Ed25519 re-verification of retained signed AVA attestations (A12 / ZT-NM-EVD-10).
+- `ztaf_conformance/audit.py` — audit engine for deployment bundles, grade honesty and cross-plane evidence linkage, including independent Ed25519 re-verification of retained signed AVA attestations (A12 / ZT-NM-EVD-10) and provider-verified registry anchoring (A13 / ZT-NM-EVD-11).
 - `ztaf_conformance/fixtures.py` — must-fail fixture runner (ASM-5), including mandate, evidence, policy, runtime AVA and historical provenance controls.
 - `ztaf_conformance/runtime_ava.py` — end-to-end AVA fixtures against the reference `DecisionPoint` and `AssessmentRegistry`.
 - `ztaf_conformance/runtime_provenance.py` — signed assessor provenance and historical issuer-trust fixtures against the actual reference runtime, trust store and append-only trust ledger.
-- `tests/` — audit, fixture-runner, grade-honesty, AVA, historical-trust and independent signed-attestation verification tests.
+- `tests/` — audit, fixture-runner, grade-honesty, AVA, historical-trust, independent signed-attestation and external anchoring verification tests.
 
 ## AVA and provenance conformance boundary
 
@@ -47,4 +47,4 @@ python -m ztaf_conformance.cli fixtures
 python -m ztaf_conformance.cli audit --bundle bundle.json
 ```
 
-Bundle shape: see `tests/test_conformance.py::good_bundle`. Decision records carrying any `ava_provenance` references require `attestation_registry_export`; historical-trust-bound references additionally require `trust_configuration_ledger_export` for independent Ed25519 re-verification.
+Bundle shape: see `tests/test_conformance.py::good_bundle`. Decision records carrying any `ava_provenance` references require `attestation_registry_export`; historical-trust-bound references additionally require `trust_configuration_ledger_export` for independent Ed25519 re-verification. A13 anchoring audits require the three registry exports, canonical manifest, receipt ledger and a configured provider verifier mapping.
