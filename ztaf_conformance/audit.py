@@ -1,6 +1,8 @@
 """The ztaf-audit engine: a deployment bundle in, a grade card out."""
 from __future__ import annotations
 
+import copy
+
 from ztaf_evidence.store import EvidenceStore
 from ztaf_evidence.assessments import AssessmentRegistry, validate_ava
 from ztaf_evidence.provenance import TrustConfigurationLedger, IssuerTrustStore, verify_attestation
